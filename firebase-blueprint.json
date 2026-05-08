@@ -1,0 +1,71 @@
+{
+  "entities": {
+    "Lead": {
+      "title": "Lead",
+      "description": "A potential customer record in the CRM.",
+      "type": "object",
+      "properties": {
+        "firstName": { "type": "string", "description": "Lead's first name" },
+        "lastName": { "type": "string", "description": "Lead's last name" },
+        "email": { "type": "string", "format": "email", "description": "Lead's contact email" },
+        "phone": { "type": "string", "description": "Lead's phone number" },
+        "company": { "type": "string", "description": "Lead's organization" },
+        "status": {
+          "type": "string",
+          "enum": ["New", "Contacted", "Qualified", "Proposal", "Negotiation", "Closed Won", "Closed Lost"],
+          "description": "Current stage in the sales pipeline"
+        },
+        "source": { "type": "string", "description": "Where the lead came from (e.g., Website, Referral, Cold Call)" },
+        "value": { "type": "number", "description": "Estimated deal value" },
+        "ownerId": { "type": "string", "description": "UID of the team member managing this lead" },
+        "lastActivityAt": { "type": "string", "format": "date-time", "description": "Timestamp of the most recent interaction" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["firstName", "lastName", "status", "ownerId", "createdAt", "updatedAt"]
+    },
+    "Activity": {
+      "title": "Activity",
+      "description": "An interaction or note related to a lead.",
+      "type": "object",
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["Note", "Call", "Email", "Meeting", "Task"],
+          "description": "Type of interaction"
+        },
+        "content": { "type": "string", "description": "Details of the activity" },
+        "userId": { "type": "string", "description": "UID of the user who performed the activity" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["type", "content", "userId", "createdAt"]
+    },
+    "User": {
+      "title": "User",
+      "description": "A team member of the CRM.",
+      "type": "object",
+      "properties": {
+        "displayName": { "type": "string" },
+        "email": { "type": "string", "format": "email" },
+        "photoURL": { "type": "string" },
+        "role": { "type": "string", "enum": ["Admin", "User"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["displayName", "email", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/leads/{leadId}": {
+      "schema": "Lead",
+      "description": "Lead records"
+    },
+    "/leads/{leadId}/activities/{activityId}": {
+      "schema": "Activity",
+      "description": "Timeline of events for a lead"
+    },
+    "/users/{userId}": {
+      "schema": "User",
+      "description": "Team member profiles"
+    }
+  }
+}

@@ -1,0 +1,116 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 0. Global Safety Net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Helpers ---
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      // For this app, we bootstrap the first user as admin or check an 'admins' collection
+      // For simplicity, we'll check if the user has role 'Admin' in their profile
+      return isSignedIn() && 
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'Admin';
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // --- Validation Blueprints ---
+
+    function isValidLead(data) {
+      return data.firstName is string && data.firstName.size() <= 100 &&
+             data.lastName is string && data.lastName.size() <= 100 &&
+             data.status in ['New', 'Contacted', 'Qualified', 'Proposal', 'Negotiation', 'Closed Won', 'Closed Lost'] &&
+             (data.get('email', '') is string && data.get('email', '').size() <= 255) &&
+             (data.get('phone', '') is string && data.get('phone', '').size() <= 50) &&
+             (data.get('company', '') is string && data.get('company', '').size() <= 100) &&
+             (data.get('source', '') is string && data.get('source', '').size() <= 100) &&
+             (data.get('value', 0) is number && data.get('value', 0) >= 0) &&
+             data.ownerId is string && isValidId(data.ownerId) &&
+             data.createdAt is timestamp &&
+             data.updatedAt is timestamp;
+    }
+
+    function isValidActivity(data) {
+      return data.type in ['Note', 'Call', 'Email', 'Meeting', 'Task'] &&
+             data.content is string && data.content.size() <= 5000 &&
+             data.userId == request.auth.uid &&
+             data.createdAt is timestamp;
+    }
+
+    function isValidUser(data) {
+      return data.displayName is string && data.displayName.size() <= 100 &&
+             data.email is string && data.email.size() <= 255 &&
+             data.role in ['Admin', 'User'] &&
+             data.createdAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+
+    match /users/{userId} {
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+      allow create: if isOwner(userId) && isValidUser(incoming()) && 
+                    // Bootstrap role: first user can be admin or all users default to 'User'
+                    // For security, users cannot set themselves as Admin unless via server/admin
+                    incoming().role == 'User';
+      allow update: if isOwner(userId) && isValidUser(incoming()) && 
+                    // Prevent self-role-escalation
+                    incoming().role == existing().role &&
+                    incoming().createdAt == existing().createdAt &&
+                    incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'updatedAt']);
+    }
+
+    match /leads/{leadId} {
+      allow get: if isSignedIn();
+      allow list: if isSignedIn() && (isAdmin() || resource.data.ownerId == request.auth.uid);
+      
+      allow create: if isSignedIn() && isValidLead(incoming()) &&
+                    incoming().ownerId == request.auth.uid &&
+                    incoming().createdAt == request.time &&
+                    incoming().updatedAt == request.time;
+      
+      allow update: if isSignedIn() && isValidLead(incoming()) && (
+        isAdmin() || 
+        (existing().ownerId == request.auth.uid && (
+          // Action: Update Details
+          (incoming().diff(existing()).affectedKeys().hasOnly(['firstName', 'lastName', 'email', 'phone', 'company', 'source', 'value', 'updatedAt'])) ||
+          // Action: Change Status
+          (incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt', 'lastActivityAt'])) ||
+          // Action: Reassign (Only Admin can reassign usually, but let's allow owner to hand off)
+          (incoming().diff(existing()).affectedKeys().hasOnly(['ownerId', 'updatedAt']))
+        ))
+      ) && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time;
+
+      allow delete: if isAdmin();
+
+      match /activities/{activityId} {
+        allow read: if isSignedIn(); // Simplified: anyone in team can see activities
+        allow create: if isSignedIn() && isValidActivity(incoming()) &&
+                      incoming().createdAt == request.time &&
+                      // Relay: Verify lead exists and user has access
+                      get(/databases/$(database)/documents/leads/$(leadId)).data.ownerId == request.auth.uid || isAdmin();
+        allow update, delete: if isAdmin() || (isSignedIn() && existing().userId == request.auth.uid);
+      }
+    }
+  }
+}
